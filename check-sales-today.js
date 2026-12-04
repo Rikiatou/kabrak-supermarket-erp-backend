@@ -19,7 +19,7 @@ const p = new PrismaClient();
   const txs = await p.transaction.findMany({
     where: { createdAt: { gte: start, lt: end } },
     include: {
-      cashier: { select: { name: true } },
+      cashier: { select: { firstName: true, lastName: true } },
       register: { select: { name: true, code: true } },
       items: { select: { quantity: true, unitPrice: true, total: true } },
     },
@@ -33,7 +33,7 @@ const p = new PrismaClient();
   for (const t of txs) {
     const time = t.createdAt.toTimeString().slice(0, 8);
     const items = t.items.reduce((s, i) => s + i.quantity, 0);
-    const cash = t.cashier?.name || '?';
+    const cash = t.cashier ? `${t.cashier.firstName || ''} ${t.cashier.lastName || ''}`.trim() || '?' : '?';
     const reg = t.register ? `${t.register.name || t.register.code}` : '-';
     totalSum += t.total;
     byMethod[t.paymentMethod] = (byMethod[t.paymentMethod] || 0) + t.total;
