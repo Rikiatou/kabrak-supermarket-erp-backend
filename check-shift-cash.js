@@ -74,7 +74,27 @@ function cashPart(t) {
   summarize(mine, `${name} uniquement`);
   if (others.length) summarize(others, 'AUTRES caissiers sur meme caisse/periode');
 
-  // 3. Ventes annulées/remboursées dans la fenêtre
+  // 4. Détection doublons: même total + même nb d'articles à < 3 min d'intervalle
+  const withItems = await p.transaction.findMany({
+    where: { createdAt: { gte: from, lt: to }, status: 'completed', cashierId: empId },
+    include: { items: { select: { quantity: true } } },
+    orderBy: { createdAt: 'asc' },
+  });
+  console.log('\n--- Detection doublons (meme total, <3min) ---');
+  let dupFound = false;
+  for (let i = 1; i < withItems.length; i++) {
+    const a = withItems[i - 1], b = withItems[i];
+    const gap = (b.createdAt - a.createdAt) / 1000;
+    const sameTotal = a.total === b.total;
+    const sameItems = a.items.length === b.items.length && a.items.every((it, j) => it.quantity === b.items[j].quantity);
+    if (sameTotal && sameItems && gap < 180) {
+      dupFound = true;
+      console.log(`  SUSPECT: ${a.transactionNumber} et ${b.transactionNumber} | ${a.total}F | ecart ${Math.round(gap)}s`);
+    }
+  }
+  if (!dupFound) console.log('  Aucun doublon evidant');
+
+  // 5. Ventes annulées/remboursées dans la fenêtre
   const bad = await p.transaction.findMany({
     where: { createdAt: { gte: from, lt: to }, status: { not: 'completed' } },
     select: { transactionNumber: true, total: true, status: true, paymentMethod: true },
