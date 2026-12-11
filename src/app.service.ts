@@ -12,6 +12,10 @@ export class AppService {
     let dbError: string | null = null;
     let activeConnections: number | null = null;
     let maxConnections: number | null = null;
+    // Locks: a stuck transaction holding product rows freezes the tills while SELECT 1 stays fast
+    let waitingLocks: number | null = null;
+    let idleInTransaction: number | null = null;
+    let oldestTransactionSec: number | null = null;
 
     try {
       await this.prisma.$queryRaw`SELECT 1`;
@@ -27,6 +31,20 @@ export class AppService {
           maxConnections = Number(rows[0].max_conn);
         }
       } catch { /* stats non critiques */ }
+
+      try {
+        const rows = await this.prisma.$queryRaw<Array<{ waiting: bigint; idle_tx: bigint; oldest: number | null }>>`
+          SELECT count(*) FILTER (WHERE wait_event_type = 'Lock') AS waiting,
+                 count(*) FILTER (WHERE state LIKE 'idle in transaction%') AS idle_tx,
+                 EXTRACT(EPOCH FROM max(now() - xact_start))::float8 AS oldest
+          FROM pg_stat_activity
+          WHERE datname = current_database() AND pid <> pg_backend_pid() AND backend_type = 'client backend'`;
+        if (rows && rows[0]) {
+          waitingLocks = Number(rows[0].waiting);
+          idleInTransaction = Number(rows[0].idle_tx);
+          oldestTransactionSec = rows[0].oldest == null ? 0 : Math.round(Number(rows[0].oldest));
+        }
+      } catch { /* stats non critiques */ }
     } catch (e: any) {
       dbError = e?.message?.slice(0, 200) || 'unknown';
     }
@@ -38,6 +56,9 @@ export class AppService {
       dbError,
       activeConnections,
       maxConnections,
+      waitingLocks,
+      idleInTransaction,
+      oldestTransactionSec,
       timestamp: new Date().toISOString(),
       service: 'Kabrak Backend API',
       version: '1.0.0',
