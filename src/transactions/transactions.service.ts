@@ -195,12 +195,19 @@ export class TransactionsService {
     cashierId?: string,
     startDate?: string,
     endDate?: string,
+    search?: string,
   ) {
     const skip = (page - 1) * limit;
     const where: any = {};
 
     if (cashierId) {
       where.cashierId = cashierId;
+    }
+
+    // Recherche par numero de ticket (retours: n'importe quelle caissiere doit
+    // retrouver la vente d'une autre caissiere, meme ancienne)
+    if (search) {
+      where.transactionNumber = { contains: search, mode: 'insensitive' };
     }
 
     if (startDate || endDate) {

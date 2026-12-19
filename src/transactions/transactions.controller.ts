@@ -28,6 +28,7 @@ export class TransactionsController {
     @Query('cashierId') cashierId?: string,
     @Query('startDate') startDate?: string,
     @Query('endDate') endDate?: string,
+    @Query('search') search?: string,
   ) {
     return this.transactionsService.findAll(
       page ? parseInt(page) : 1,
@@ -35,6 +36,7 @@ export class TransactionsController {
       cashierId,
       startDate,
       endDate,
+      search,
     );
   }
 
