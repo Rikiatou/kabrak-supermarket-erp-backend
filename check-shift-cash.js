@@ -104,5 +104,36 @@ function cashPart(t) {
     bad.forEach(t => console.log(`  ${t.transactionNumber} ${t.total}F ${t.paymentMethod} ${t.status}`));
   }
 
+  // 6. RETOURS dans la fenêtre — un remboursement sort du tiroir.
+  // Si retour enregistre mais jamais paye (ou resolution echange) -> excedent en caisse.
+  try {
+    const rets = await p.productReturn.findMany({
+      where: { returnDate: { gte: from, lt: to } },
+      include: { items: true },
+    });
+    console.log('\n--- RETOURS dans la fenetre ---');
+    if (!rets.length) console.log('  Aucun retour');
+    let refundTotal = 0;
+    for (const r of rets) {
+      refundTotal += r.resolution === 'refund' ? r.totalRefunded : 0;
+      console.log(`  ${r.returnDate.toTimeString().slice(0, 8)} | ${r.totalRefunded}F | ${r.resolution} | ${r.refundMethod || '?'} | ${r.clientName || 'client?'} | ${r.reason}`);
+    }
+    if (refundTotal) console.log(`  TOTAL remboursements a deduire du tiroir: ${refundTotal} F`);
+  } catch (e) { console.log('  (lecture retours impossible:', e.message.slice(0, 120) + ')'); }
+
+  // 7. Grosses ventes NON-cash — suspect n1 de l'excedent: une vente encaissee
+  // en ESPECES mais enregistree comme orange/mobile -> l'app attend moins de cash.
+  console.log('\n--- Ventes NON-CASH > 5000 F (verifier si certaines etaient en especes!) ---');
+  const bigNonCash = mine.filter(t => t.paymentMethod !== 'cash' && t.total >= 5000);
+  if (!bigNonCash.length) console.log('  Aucune');
+  for (const t of bigNonCash) {
+    console.log(`  ${t.createdAt.toTimeString().slice(0, 8)} | ${t.transactionNumber} | ${t.total} F | ${t.paymentMethod}${t.splitBreakdown ? ' ' + t.splitBreakdown : ''}`);
+  }
+  console.log('\n--- Plus grosses ventes CASH ---');
+  const bigCash = mine.filter(t => t.paymentMethod === 'cash').sort((a, b) => b.total - a.total).slice(0, 8);
+  for (const t of bigCash) {
+    console.log(`  ${t.createdAt.toTimeString().slice(0, 8)} | ${t.transactionNumber} | ${t.total} F`);
+  }
+
   await p.$disconnect();
 })().catch(e => { console.error(e); process.exit(1); });
