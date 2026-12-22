@@ -148,6 +148,7 @@ model Transaction {
   cashGiven     Int?     // Si cash
   change        Int?     // Si cash
   splitBreakdown String? // JSON: {cash, card, mobile, orange} si paymentMethod="split"
+  storeCreditUsed Int    @default(0) // Part du total payée avec l'avoir du client (pas d'argent reçu)
   
   // Client (optionnel - fidélité)
   customerId    String?
@@ -448,6 +449,9 @@ model Customer {
   points      Int      @default(0)
   totalSpent  Int      @default(0)
   tier        String   @default("bronze") // "bronze", "silver", "gold", "platinum"
+
+  // Avoir (retours) utilisable à la caisse
+  storeCredit Int      @default(0)
   
   isActive    Boolean  @default(true)
   createdBy   String?  // employeeId who created the customer
