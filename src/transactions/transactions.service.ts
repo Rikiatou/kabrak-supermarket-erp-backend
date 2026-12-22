@@ -12,13 +12,14 @@ export class TransactionsService {
 
   // Créer une vente (OFFLINE-FIRST)
   // Enregistrement local immédiat + sync plus tard
-  async create(createTransactionDto: CreateTransactionDto) {
+  async create(createTransactionDto: CreateTransactionDto, opts?: { skipDedup?: boolean }) {
     // FIX: Déduplication robuste — vérifie plusieurs critères pour éviter les doublons
     // quand le réseau revient et que le frontend resoumet une transaction qui avait déjà réussi.
     // On cherche une transaction identique (même caissier, même total, même méthode, mêmes items)
     // dans les 30 dernières minutes (au lieu de 2 min avant).
     const dedupWindow = new Date(Date.now() - 30 * 60 * 1000); // 30 minutes
-    const existing = await this.prisma.transaction.findFirst({
+    // Un échange (retour) n'est jamais une resoumission : pas de déduplication
+    const existing = opts?.skipDedup ? null : await this.prisma.transaction.findFirst({
       where: {
         cashierId: createTransactionDto.cashierId,
         total: createTransactionDto.total,
@@ -204,10 +205,36 @@ export class TransactionsService {
       where.cashierId = cashierId;
     }
 
-    // Recherche par numero de ticket (retours: n'importe quelle caissiere doit
-    // retrouver la vente d'une autre caissiere, meme ancienne)
-    if (search) {
-      where.transactionNumber = { contains: search, mode: 'insensitive' };
+    // Retours : n'importe quelle caissière retrouve la vente d'une autre, même ancienne,
+    // par n° de ticket (scan du ticket), code-barres/nom d'un produit, ou nom/téléphone du client
+    const term = search?.trim();
+    if (term) {
+      where.OR = [
+        { transactionNumber: { contains: term, mode: 'insensitive' } },
+        {
+          items: {
+            some: {
+              product: {
+                OR: [
+                  { barcode: term },
+                  { sku: term },
+                  { packBarcode: term },
+                  { name: { contains: term, mode: 'insensitive' } },
+                ],
+              },
+            },
+          },
+        },
+        {
+          customer: {
+            OR: [
+              { firstName: { contains: term, mode: 'insensitive' } },
+              { lastName: { contains: term, mode: 'insensitive' } },
+              { phone: { contains: term } },
+            ],
+          },
+        },
+      ];
     }
 
     if (startDate || endDate) {
@@ -231,6 +258,7 @@ export class TransactionsService {
         take: limit,
         include: {
           cashier: true,
+          customer: true,
           items: {
             include: {
               product: true,

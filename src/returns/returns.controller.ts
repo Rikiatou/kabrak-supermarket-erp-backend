@@ -1,4 +1,4 @@
-import { Controller, Get, Post, Body, Req } from '@nestjs/common';
+import { Controller, Get, Post, Body, Req, Param } from '@nestjs/common';
 import { ReturnsService } from './returns.service';
 
 @Controller('returns')
@@ -15,6 +15,11 @@ export class ReturnsController {
   @Get()
   findAll(@Req() req: any) {
     return this.returnsService.findAll(req.licenseKey);
+  }
+
+  @Get('transaction/:id')
+  returned(@Param('id') id: string) {
+    return this.returnsService.returnedQuantities(id);
   }
 
   @Get('stats')
