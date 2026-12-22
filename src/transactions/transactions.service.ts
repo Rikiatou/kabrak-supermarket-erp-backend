@@ -88,7 +88,20 @@ export class TransactionsService {
 
     // Transaction dans une transaction DB (atomicité) — timeout 30s pour mini PC
     const tenantId = getCurrentTenantId();
+    const creditUsed = createTransactionDto.storeCreditUsed || 0;
+    if (creditUsed > 0 && (!createTransactionDto.customerId || creditUsed > createTransactionDto.total)) {
+      throw new BadRequestException('Store credit needs the customer, and cannot exceed the total');
+    }
     const transaction = await this.prisma.$transaction(async (prisma) => {
+      // 0. Avoir : débité seulement s'il est suffisant (pas de solde négatif)
+      if (creditUsed > 0) {
+        const debited = await prisma.customer.updateMany({
+          where: { id: createTransactionDto.customerId, storeCredit: { gte: creditUsed } },
+          data: { storeCredit: { decrement: creditUsed }, syncStatus: 'pending' },
+        });
+        if (debited.count === 0) throw new BadRequestException('Not enough store credit for this customer');
+      }
+
       // 1. Créer la transaction
       const tx = await prisma.transaction.create({
         data: {
@@ -103,6 +116,7 @@ export class TransactionsService {
           cashGiven: createTransactionDto.cashGiven,
           change: createTransactionDto.change,
           splitBreakdown: createTransactionDto.splitBreakdown || null,
+          storeCreditUsed: creditUsed,
           customerId: createTransactionDto.customerId,
           tenantId: tenantId || null,
           status: 'completed',
@@ -161,7 +175,7 @@ export class TransactionsService {
 
       // 3. Mettre à jour les points fidélité si client
       if (createTransactionDto.customerId) {
-        const pointsEarned = Math.floor(createTransactionDto.total / 100); // 1 point = 100 FCFA
+        const pointsEarned = Math.floor((createTransactionDto.total - creditUsed) / 100); // 1 point = 100 FCFA payés
         await prisma.customer.update({
           where: { id: createTransactionDto.customerId },
           data: {
