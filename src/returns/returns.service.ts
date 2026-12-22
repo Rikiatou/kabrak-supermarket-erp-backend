@@ -60,7 +60,6 @@ export class ReturnsService {
       refundMethod?: string;
       items: ReturnLineInput[];
       exchange?: ExchangeInput;
-      customerId?: string;
     },
     licenseKey?: string,
     createdBy?: string,
@@ -120,16 +119,6 @@ export class ReturnsService {
 
     let refundMethod = dto.refundMethod || null;
     let note = dto.note || null;
-
-    // Avoir : crédité sur la fiche du client, utilisable à la caisse (aucun argent ne sort)
-    let creditCustomerId: string | null = null;
-    if (dto.resolution === 'store_credit') {
-      creditCustomerId = dto.customerId || customerId || null;
-      if (!creditCustomerId) throw new BadRequestException('Choose the customer who gets the store credit');
-      const customer = await this.prisma.customer.findFirst({ where: { id: creditCustomerId }, select: { id: true } });
-      if (!customer) throw new BadRequestException('Customer not found');
-      refundMethod = null;
-    }
 
     // Échange avec différence : les nouveaux articles sont une vraie vente (stock, caisse, Z),
     // le retour est remboursé avec le même moyen. La caisse voit donc seulement la différence.
@@ -203,13 +192,6 @@ export class ReturnsService {
       },
       include: { items: true },
     });
-
-    if (creditCustomerId) {
-      await this.prisma.customer.update({
-        where: { id: creditCustomerId },
-        data: { storeCredit: { increment: totalRefunded }, syncStatus: 'pending' },
-      });
-    }
 
     // Update stock: add back returned quantities
     for (const item of items) {

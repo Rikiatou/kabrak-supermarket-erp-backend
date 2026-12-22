@@ -165,22 +165,17 @@ export class ShiftsService {
     // Pour les splits, décomposer le breakdown en cash/card/mobile/orange
     let cashReceipts = 0, cardReceipts = 0, mobileReceipts = 0, orangeReceipts = 0, splitReceipts = 0;
     let splitCash = 0, splitCard = 0, splitMobile = 0, splitOrange = 0;
-    // Avoir utilisé : partie du total sans argent reçu, retirée de la méthode de paiement
-    let storeCreditUsed = 0;
     for (const t of transactions) {
-      const credit = t.storeCreditUsed || 0;
-      storeCreditUsed += credit;
-      const paid = t.total - credit;
       if (t.paymentMethod === 'cash') {
-        cashReceipts += paid;
+        cashReceipts += t.total;
       } else if (t.paymentMethod === 'card') {
-        cardReceipts += paid;
+        cardReceipts += t.total;
       } else if (t.paymentMethod === 'mobile') {
-        mobileReceipts += paid;
+        mobileReceipts += t.total;
       } else if (t.paymentMethod === 'orange') {
-        orangeReceipts += paid;
+        orangeReceipts += t.total;
       } else if (t.paymentMethod === 'split' || t.paymentMethod === 'mixed') {
-        splitReceipts += paid;
+        splitReceipts += t.total;
         // Décomposer le split si breakdown disponible
         if (t.splitBreakdown) {
           try {
@@ -192,7 +187,7 @@ export class ShiftsService {
             // La part cash est DÉDUITE (total - électronique) pour que la somme des
             // méthodes = total de la vente. Sinon un cash sur-saisi (monnaie rendue non
             // enregistrée) gonfle les receipts et rend Total Receipts > Net Sales.
-            const cash = Math.max(0, paid - card - mobile - orange);
+            const cash = Math.max(0, t.total - card - mobile - orange);
             splitCash += cash; cashReceipts += cash;
             splitCard += card; cardReceipts += card;
             splitMobile += mobile; mobileReceipts += mobile;
@@ -205,7 +200,7 @@ export class ShiftsService {
     // Cash physically received (cashGiven) and change given (monnaie rendue)
     const cashReceived = transactions
       .filter((t) => t.paymentMethod === 'cash')
-      .reduce((s, t) => s + (t.cashGiven || Math.max(0, t.total - (t.storeCreditUsed || 0))), 0)
+      .reduce((s, t) => s + (t.cashGiven || t.total), 0)
       + splitCash; // inclure le cash des splits
     const changeGiven = transactions.reduce((s, t) => s + (t.change || 0), 0);
 
@@ -322,7 +317,6 @@ export class ShiftsService {
         split: splitReceipts,
       },
       totalReceipts: totalReceipts,   // Pas + invoiceTotal (déjà dans cashReceipts)
-      storeCreditUsed, // ventes payées par avoir : dans Net Sales, pas dans Total Receipts
       changeGiven,
       cashReceived,
       cashDrawerTotal: cashDrawerTotal,
@@ -495,29 +489,24 @@ export class ShiftsService {
     // Receipts by method — décomposer les splits
     let cashReceipts = 0, cardReceipts = 0, mobileReceipts = 0, orangeReceipts = 0, splitReceipts = 0;
     let splitCash = 0;
-    // Avoir utilisé : partie du total sans argent reçu, retirée de la méthode de paiement
-    let storeCreditUsed = 0;
     for (const t of transactions) {
-      const credit = t.storeCreditUsed || 0;
-      storeCreditUsed += credit;
-      const paid = t.total - credit;
       if (t.paymentMethod === 'cash') {
-        cashReceipts += paid;
+        cashReceipts += t.total;
       } else if (t.paymentMethod === 'card') {
-        cardReceipts += paid;
+        cardReceipts += t.total;
       } else if (t.paymentMethod === 'mobile') {
-        mobileReceipts += paid;
+        mobileReceipts += t.total;
       } else if (t.paymentMethod === 'orange') {
-        orangeReceipts += paid;
+        orangeReceipts += t.total;
       } else if (t.paymentMethod === 'split' || t.paymentMethod === 'mixed') {
-        splitReceipts += paid;
+        splitReceipts += t.total;
         if (t.splitBreakdown) {
           try {
             const bd = JSON.parse(t.splitBreakdown);
             const card = bd.card || 0;
             const mobile = bd.mobile || 0;
             const orange = bd.orange || 0;
-            const cash = Math.max(0, paid - card - mobile - orange);
+            const cash = Math.max(0, t.total - card - mobile - orange);
             splitCash += cash; cashReceipts += cash;
             cardReceipts += card;
             mobileReceipts += mobile;
@@ -529,7 +518,7 @@ export class ShiftsService {
 
     const cashReceived = transactions
       .filter((t) => t.paymentMethod === 'cash')
-      .reduce((s, t) => s + (t.cashGiven || Math.max(0, t.total - (t.storeCreditUsed || 0))), 0)
+      .reduce((s, t) => s + (t.cashGiven || t.total), 0)
       + splitCash;
     const changeGiven = transactions.reduce((s, t) => s + (t.change || 0), 0);
 
@@ -653,7 +642,6 @@ export class ShiftsService {
         invoice: invoiceTotal,        // Informatif : montant des paiements de factures
       },
       totalReceipts: totalReceipts,   // Pas + invoiceTotal (déjà dans cashReceipts)
-      storeCreditUsed, // ventes payées par avoir : dans Net Sales, pas dans Total Receipts
       changeGiven,
       cashReceived,
       cashDrawerTotal,

@@ -126,12 +126,12 @@ export class AccountingService {
       this.prisma.transaction.groupBy({
         by: ['paymentMethod'],
         where,
-        _sum: { total: true, storeCreditUsed: true },
+        _sum: { total: true },
         _count: true,
       }),
       this.prisma.transaction.findMany({
         where: { ...where, paymentMethod: 'split' },
-        select: { splitBreakdown: true, storeCreditUsed: true },
+        select: { splitBreakdown: true },
       }),
     ]);
     const totals: Record<string, { amount: number; count: number }> = {};
@@ -142,10 +142,8 @@ export class AccountingService {
       totals[key].count += count;
     };
     for (const g of groups) {
-      const credit = g._sum.storeCreditUsed || 0;
-      if (credit > 0) add('store_credit', credit, 0);
       if (g.paymentMethod === 'split') continue;
-      add(g.paymentMethod, (g._sum.total || 0) - credit, g._count);
+      add(g.paymentMethod, g._sum.total || 0, g._count);
     }
     for (const s of splits) {
       try {

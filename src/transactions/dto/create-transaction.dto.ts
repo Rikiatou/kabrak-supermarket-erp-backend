@@ -72,11 +72,6 @@ export class CreateTransactionDto {
   @IsOptional()
   customerId?: string;
 
-  @IsInt()
-  @Min(0)
-  @IsOptional()
-  storeCreditUsed?: number; // Part payée avec l'avoir du client
-
   @IsString()
   @IsOptional()
   date?: string; // Date originale pour les resoumissions pending (sinon now())
