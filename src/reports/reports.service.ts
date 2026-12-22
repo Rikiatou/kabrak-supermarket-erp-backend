@@ -5,6 +5,34 @@ import { PrismaService } from '../database/prisma.service';
 export class ReportsService {
   constructor(private prisma: PrismaService) {}
 
+  // Retours de la période (date du retour, comme le Z) : déduits des ventes des rapports.
+  // Les ventes entièrement remboursées (status 'refunded') sont déjà exclues et n'ont pas de ProductReturn.
+  private async returnsInPeriod(startDate: Date, endDate: Date) {
+    const returns = await this.prisma.productReturn.findMany({
+      where: { returnDate: { gte: startDate, lte: endDate }, status: 'completed' },
+      select: {
+        returnDate: true,
+        totalRefunded: true,
+        createdBy: true,
+        items: { select: { productId: true, quantity: true, total: true } },
+      },
+    });
+    const ids = [...new Set(returns.flatMap((r) => r.items.map((i) => i.productId)).filter((x): x is string => !!x))];
+    const products = ids.length
+      ? await this.prisma.product.findMany({
+          where: { id: { in: ids } },
+          select: { id: true, category: true, costPrice: true },
+        })
+      : [];
+    const items = returns.flatMap((r) => r.items);
+    return {
+      returns,
+      items,
+      products: new Map(products.map((p) => [p.id, p])),
+      total: returns.reduce((s, r) => s + r.totalRefunded, 0),
+    };
+  }
+
   // Rapport des ventes global
   async getSalesReport(startDate: Date, endDate: Date) {
     const [agg, count] = await Promise.all([
@@ -24,14 +52,19 @@ export class ReportsService {
       }),
     ]);
 
-    const totalRevenue = agg._sum.total || 0;
+    const ret = await this.returnsInPeriod(startDate, endDate);
+    const grossRevenue = agg._sum.total || 0;
+    const totalRevenue = grossRevenue - ret.total;
     const avgBasket = count > 0 ? Math.round(totalRevenue / count) : 0;
 
     // Répartition par jour
     const byDay = await this.getSalesByDay(startDate, endDate);
 
     return {
-      totalRevenue,
+      totalRevenue, // net des retours
+      grossRevenue,
+      returnsTotal: ret.total,
+      returnsCount: ret.returns.length,
       totalSubtotal: agg._sum.subtotal || 0,
       totalDiscount: agg._sum.discount || 0,
       totalTax: agg._sum.tax || 0,
@@ -74,6 +107,15 @@ export class ReportsService {
       categoryMap.set(category, existing);
     });
 
+    const ret = await this.returnsInPeriod(startDate, endDate);
+    for (const it of ret.items) {
+      const category = (it.productId && ret.products.get(it.productId)?.category) || null;
+      const existing = category ? categoryMap.get(category) : undefined;
+      if (!existing) continue;
+      existing.revenue -= it.total;
+      existing.quantity -= it.quantity;
+    }
+
     return Array.from(categoryMap.values()).sort((a, b) => b.revenue - a.revenue);
   }
 
@@ -100,6 +142,7 @@ export class ReportsService {
         employeeNumber: string;
         revenue: number;
         transactions: number;
+        returns: number;
       }
     >();
 
@@ -111,11 +154,38 @@ export class ReportsService {
         employeeNumber: tx.cashier.employeeNumber,
         revenue: 0,
         transactions: 0,
+        returns: 0,
       };
       existing.revenue += tx.total;
       existing.transactions += 1;
       employeeMap.set(id, existing);
     });
+
+    // Retours : déduits de la caissière qui les a faits (comme son Z)
+    const ret = await this.returnsInPeriod(startDate, endDate);
+    const missing = [...new Set(ret.returns.map((r) => r.createdBy).filter((id): id is string => !!id && !employeeMap.has(id)))];
+    if (missing.length) {
+      const emps = await this.prisma.employee.findMany({
+        where: { id: { in: missing } },
+        select: { id: true, firstName: true, lastName: true, employeeNumber: true },
+      });
+      for (const e of emps) {
+        employeeMap.set(e.id, {
+          employeeId: e.id,
+          employeeName: `${e.firstName} ${e.lastName}`,
+          employeeNumber: e.employeeNumber,
+          revenue: 0,
+          transactions: 0,
+          returns: 0,
+        });
+      }
+    }
+    for (const r of ret.returns) {
+      const existing = r.createdBy ? employeeMap.get(r.createdBy) : undefined;
+      if (!existing) continue;
+      existing.revenue -= r.totalRefunded;
+      existing.returns += r.totalRefunded;
+    }
 
     return Array.from(employeeMap.values()).sort((a, b) => b.revenue - a.revenue);
   }
@@ -163,9 +233,25 @@ export class ReportsService {
       productMap.set(id, existing);
     });
 
+    await this.subtractReturnedProducts(productMap, startDate, endDate);
+
     return Array.from(productMap.values())
       .sort((a, b) => b.quantity - a.quantity)
       .slice(0, limit);
+  }
+
+  private async subtractReturnedProducts(
+    productMap: Map<string, { quantity: number; revenue: number }>,
+    startDate: Date,
+    endDate: Date,
+  ) {
+    const ret = await this.returnsInPeriod(startDate, endDate);
+    for (const it of ret.items) {
+      const existing = it.productId ? productMap.get(it.productId) : undefined;
+      if (!existing) continue;
+      existing.quantity -= it.quantity;
+      existing.revenue -= it.total;
+    }
   }
 
   // Pires ventes (worst produits)
@@ -211,6 +297,8 @@ export class ReportsService {
       productMap.set(id, existing);
     });
 
+    await this.subtractReturnedProducts(productMap, startDate, endDate);
+
     return Array.from(productMap.values())
       .sort((a, b) => a.quantity - b.quantity)
       .slice(0, limit);
@@ -239,6 +327,14 @@ export class ReportsService {
       totalRevenue += item.total;
       totalCost += item.product.costPrice * item.quantity;
     });
+
+    // Retours : l'argent rendu sort du revenu, l'article revenu en stock sort du coût
+    const ret = await this.returnsInPeriod(startDate, endDate);
+    for (const it of ret.items) {
+      totalRevenue -= it.total;
+      const cost = it.productId ? ret.products.get(it.productId)?.costPrice || 0 : 0;
+      totalCost -= cost * it.quantity;
+    }
 
     const grossProfit = totalRevenue - totalCost;
     const margin = totalRevenue > 0 ? (grossProfit / totalRevenue) * 100 : 0;
@@ -355,6 +451,14 @@ export class ReportsService {
       dayMap.set(dateKey, existing);
     });
 
+    const ret = await this.returnsInPeriod(startDate, endDate);
+    for (const r of ret.returns) {
+      const dateKey = r.returnDate.toISOString().slice(0, 10);
+      const existing = dayMap.get(dateKey) || { date: dateKey, revenue: 0, transactions: 0 };
+      existing.revenue -= r.totalRefunded;
+      dayMap.set(dateKey, existing);
+    }
+
     return Array.from(dayMap.values())
       .map((d) => ({
         ...d,
@@ -395,6 +499,11 @@ export class ReportsService {
       existing.revenue += tx.total;
       existing.transactions += 1;
     });
+
+    const ret = await this.returnsInPeriod(startDate, endDate);
+    for (const r of ret.returns) {
+      monthMap.get(r.returnDate.getMonth() + 1)!.revenue -= r.totalRefunded;
+    }
 
     return Array.from(monthMap.values())
       .map((m) => ({
