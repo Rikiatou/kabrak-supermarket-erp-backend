@@ -543,7 +543,8 @@ export class SyncService implements OnModuleInit {
 
     try {
       const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 5000);
+      // 5s était trop court sur un internet lent : le test échouait et rien n'était envoyé.
+      const timeout = setTimeout(() => controller.abort(), SyncService.SYNC_FETCH_TIMEOUT);
 
       const response = await fetch(`${this.cloudApiUrl}/health`, {
         signal: controller.signal,
@@ -551,7 +552,8 @@ export class SyncService implements OnModuleInit {
 
       clearTimeout(timeout);
       return response.ok;
-    } catch {
+    } catch (e: any) {
+      console.warn(`☁️ Cloud injoignable (${e?.name === 'AbortError' ? `pas de réponse en ${SyncService.SYNC_FETCH_TIMEOUT / 1000}s` : e?.message}) — sync reportée`);
       return false;
     }
   }
@@ -598,7 +600,7 @@ export class SyncService implements OnModuleInit {
 
   // FIX: Timeout par appel HTTP (10s) — évite qu'un appel lent bloque 30s+
   // FIX: Parallélisation par batches de 5 — 14 items passent de 250s à ~30s
-  private static readonly SYNC_FETCH_TIMEOUT = 10000; // 10s max par appel
+  private static readonly SYNC_FETCH_TIMEOUT = parseInt(process.env.SYNC_FETCH_TIMEOUT || '30000', 10) || 30000; // 30s max par appel
   private static readonly SYNC_BATCH_SIZE = 5; // 5 items en parallèle
 
   private async syncEntity(
