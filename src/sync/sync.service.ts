@@ -17,6 +17,12 @@ export class SyncService implements OnModuleInit {
   // Un cycle ne devrait jamais dépasser ~10 min (2h d'intervalle + petits batches).
   // Au-delà de 30 min, on considère le cycle bloqué et on le débloque.
   private static readonly SYNC_STUCK_TIMEOUT = 30 * 60 * 1000;
+  // Durée max d'enchaînement des passages dans un cycle (reste sous SYNC_STUCK_TIMEOUT)
+  private static readonly DRAIN_BUDGET = 20 * 60 * 1000;
+
+  private countSent(results: any): number {
+    return Object.values(results || {}).reduce((n: number, v) => n + (typeof v === 'number' ? v : 0), 0) as number;
+  }
 
   // Cache: maps local employeeId → cloud employeeId (by employeeNumber)
   private employeeIdMap: Map<string, string> = new Map();
@@ -100,8 +106,16 @@ export class SyncService implements OnModuleInit {
       this.syncStartedAt = Date.now();
       const startTime = this.syncStartedAt;
       try {
-        // Push local → cloud
-        await this.syncAll();
+        // Push local → cloud. Un passage n'envoie qu'un lot (100 ventes, 200 mouvements) :
+        // tant que ça avance, on enchaîne pour vider le retard dans le même cycle.
+        let round = 1;
+        let sent = this.countSent(await this.syncAll());
+        while (sent > 0 && Date.now() - startTime < SyncService.DRAIN_BUDGET) {
+          round++;
+          await new Promise((r) => setTimeout(r, 2000));
+          sent = this.countSent(await this.syncAll());
+        }
+        if (round > 1) console.log(`🔁 Rattrapage sync: ${round} passages en ${Math.round((Date.now() - startTime) / 1000)}s`);
         // Pull cloud → local (reverse sync) — désactivable avec SYNC_PULL_ENABLED=false
         if (this.configService.get<string>('SYNC_PULL_ENABLED', 'true') !== 'false') {
           await this.pullFromCloud();
@@ -891,9 +905,11 @@ export class SyncService implements OnModuleInit {
   }
 
   private async syncTransactions(): Promise<number> {
+    // Les plus anciennes d'abord : sinon l'ordre est aléatoire et le cloud a des trous
     const pending = await this.syncPrisma.transaction.findMany({
       where: await this.pendingWhere('transaction'),
       include: { items: true },
+      orderBy: { createdAt: 'asc' },
       take: 100,
     });
 
