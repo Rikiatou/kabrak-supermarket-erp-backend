@@ -598,7 +598,7 @@ export class SyncService implements OnModuleInit {
     return { syncStatus: 'pending', id: { notIn: blocked } };
   }
 
-  // FIX: Timeout par appel HTTP (10s) — évite qu'un appel lent bloque 30s+
+  // Timeout par appel HTTP (30s, réglable avec SYNC_FETCH_TIMEOUT en ms)
   // FIX: Parallélisation par batches de 5 — 14 items passent de 250s à ~30s
   private static readonly SYNC_FETCH_TIMEOUT = parseInt(process.env.SYNC_FETCH_TIMEOUT || '30000', 10) || 30000; // 30s max par appel
   private static readonly SYNC_BATCH_SIZE = 5; // 5 items en parallèle
