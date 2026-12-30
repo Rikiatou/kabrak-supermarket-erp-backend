@@ -344,6 +344,15 @@ export class TransactionsService {
   }
 
   // Statistiques du jour
+  // Retours faits pendant la période (déduits du chiffre du jour, comme le Z)
+  private async returnedBetween(start: Date, end?: Date): Promise<number> {
+    const agg = await this.prisma.productReturn.aggregate({
+      where: { returnDate: end ? { gte: start, lt: end } : { gte: start }, status: 'completed' },
+      _sum: { totalRefunded: true },
+    });
+    return agg._sum.totalRefunded || 0;
+  }
+
   async getTodayStats() {
     const today = new Date();
     today.setHours(0, 0, 0, 0);
@@ -373,11 +382,12 @@ export class TransactionsService {
       }),
     ]);
 
-    const avgBasket = transactions > 0 ? (totalRevenue._sum.total || 0) / transactions : 0;
+    const revenue = (totalRevenue._sum.total || 0) - (await this.returnedBetween(today));
+    const avgBasket = transactions > 0 ? revenue / transactions : 0;
 
     return {
       transactions,
-      revenue: totalRevenue._sum.total || 0,
+      revenue,
       itemsSold: totalItems._sum.quantity || 0,
       avgBasket: Math.round(avgBasket),
     };
@@ -416,11 +426,12 @@ export class TransactionsService {
       }),
     ]);
 
-    const avgBasket = transactions > 0 ? (totalRevenue._sum.total || 0) / transactions : 0;
+    const revenue = (totalRevenue._sum.total || 0) - (await this.returnedBetween(yesterday, todayStart));
+    const avgBasket = transactions > 0 ? revenue / transactions : 0;
 
     return {
       transactions,
-      revenue: totalRevenue._sum.total || 0,
+      revenue,
       itemsSold: totalItems._sum.quantity || 0,
       avgBasket: Math.round(avgBasket),
     };
@@ -451,7 +462,7 @@ export class TransactionsService {
       days.push({
         date: start.toISOString().slice(0, 10),
         label: dayLabels[start.getDay()],
-        revenue: revenue._sum.total || 0,
+        revenue: (revenue._sum.total || 0) - (await this.returnedBetween(start, end)),
         transactions: count,
       });
     }
